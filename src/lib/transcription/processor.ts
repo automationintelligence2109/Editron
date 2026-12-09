@@ -523,6 +523,7 @@ export async function processTranscriptionJob(
       output_path?: unknown;
       error?: unknown;
       cut_plan?: { keep?: unknown };
+      output_original_path?: unknown;
       denoise?: {
         applied?: unknown;
         status?: unknown;
@@ -591,6 +592,25 @@ export async function processTranscriptionJob(
     }), { abortSignal: controller.signal });
     assertJobActive();
 
+    let originalSourceKey: string | undefined;
+    if (typeof cutResult.output_original_path === "string" && cutResult.output_original_path) {
+      try {
+        const originalVideoInfo = await stat(cutResult.output_original_path);
+        const key = `${getUserR2Prefix(job.userId)}source/${job.jobId}-original.mp4`;
+        await r2.client.send(new PutObjectCommand({
+          Bucket: r2.bucket,
+          Key: key,
+          Body: createReadStream(cutResult.output_original_path),
+          ContentLength: originalVideoInfo.size,
+          ContentType: "video/mp4",
+        }), { abortSignal: controller.signal });
+        originalSourceKey = key;
+      } catch (error) {
+        console.error("[Transcribe worker] Could not upload original-audio video:", error);
+      }
+    }
+    assertJobActive();
+
     setStage("complete");
     await updateProgress(onProgress, "complete", 100);
     return {
@@ -598,6 +618,7 @@ export async function processTranscriptionJob(
       captionCount: captions.length,
       mode: job.mode,
       sourceKey: resultSourceKey,
+      ...(originalSourceKey ? { originalSourceKey } : {}),
       elapsedMs: Date.now() - startedAt,
       timingSource: parsedWords.timingSource,
       denoiseApplied,

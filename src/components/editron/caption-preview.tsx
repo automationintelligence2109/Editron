@@ -115,6 +115,9 @@ export function CaptionPreview({
       ...(style.activeWordFontFamily
         ? [`italic ${style.activeWordFontWeight ?? 400} 16px ${getFontFamily(style.activeWordFontFamily)}`]
         : []),
+      ...(style.emphasisFontFamily
+        ? [`${style.emphasisFontStyle ?? "normal"} ${style.emphasisFontWeight ?? 400} 16px ${getFontFamily(style.emphasisFontFamily)}`]
+        : []),
     ];
 
     void Promise.all(fontFaces.map((fontFace) => document.fonts.load(fontFace)))
@@ -132,6 +135,9 @@ export function CaptionPreview({
   }, [
     style.activeWordFontFamily,
     style.activeWordFontWeight,
+    style.emphasisFontFamily,
+    style.emphasisFontStyle,
+    style.emphasisFontWeight,
     style.bold,
     style.fontFamily,
     style.fontWeight,

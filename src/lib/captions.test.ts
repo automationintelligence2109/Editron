@@ -8,8 +8,11 @@ import {
   generateSRT,
   generateVTT,
   generateTXT,
+  layoutEmphasisStack,
   layoutCaptionWords,
+  pickEmphasisWordIndex,
   type CaptionSegment,
+  type WordTimestamp,
 } from "./captions";
 
 const segment: CaptionSegment = {
@@ -124,4 +127,78 @@ test("lays out measured words on centered lines", () => {
   assert.equal(layout.words[0].centerY, -11);
   assert.equal(layout.words[1].centerY, 11);
   assert.equal(layout.width, 50);
+});
+
+test("picks the longest alphanumeric emphasis word and favors later ties", () => {
+  const words: WordTimestamp[] = [
+    { word: "the", start: 0, end: 1 },
+    { word: "science!", start: 1, end: 2 },
+    { word: "happiness.", start: 2, end: 3 },
+    { word: "happiness?", start: 3, end: 4 },
+  ];
+
+  assert.equal(pickEmphasisWordIndex(words), 3);
+  assert.equal(pickEmphasisWordIndex([
+    { word: "é", start: 0, end: 1 },
+    { word: "東京123", start: 1, end: 2 },
+  ]), 1);
+  assert.equal(pickEmphasisWordIndex([{ word: "yes", start: 0, end: 1 }]), 0);
+  assert.equal(pickEmphasisWordIndex([
+    { word: "we", start: 0, end: 1 },
+    { word: "go!", start: 1, end: 2 },
+  ]), -1);
+  assert.equal(pickEmphasisWordIndex([]), -1);
+});
+
+test("stacks small rows around a centered emphasis word in reading order", () => {
+  const words: WordTimestamp[] = ["A", "clear", "case:", "really", "matters"].map(
+    (word, index) => ({ word, start: index, end: index + 1 }),
+  );
+  const layout = layoutEmphasisStack(
+    words,
+    2,
+    55,
+    10,
+    28,
+    (word) => word.length * 5,
+    (word) => word.length * 8,
+    5,
+    0.18,
+  );
+  const hero = layout.words.find((word) => word.isEmphasis);
+  const before = layout.words.filter((word) => word.index < 2);
+  const after = layout.words.filter((word) => word.index > 2);
+
+  assert.deepEqual(layout.words.map((word) => word.index), [0, 1, 2, 3, 4]);
+  assert.ok(hero);
+  assert.equal(hero?.centerX, 0);
+  assert.ok(before.every((word) => word.centerY < hero.centerY));
+  assert.ok(after.every((word) => word.centerY > hero.centerY));
+  assert.equal(new Set(after.map((word) => word.centerY)).size, 2);
+});
+
+test("wraps small emphasis-stack words and leaves a short-word choice to flow fallback", () => {
+  const words: WordTimestamp[] = ["about", "the", "science", "of", "happiness"].map(
+    (word, index) => ({ word, start: index, end: index + 1 }),
+  );
+  const layout = layoutEmphasisStack(
+    words,
+    4,
+    50,
+    10,
+    28,
+    (word) => word.length * 8,
+    (word) => word.length * 8,
+    4,
+    0.18,
+  );
+  const beforeLines = new Set(
+    layout.words.filter((word) => word.index < 4).map((word) => word.centerY),
+  );
+
+  assert.ok(beforeLines.size > 1);
+  assert.equal(pickEmphasisWordIndex([
+    { word: "we", start: 0, end: 1 },
+    { word: "go", start: 1, end: 2 },
+  ]), -1);
 });

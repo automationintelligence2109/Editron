@@ -56,7 +56,7 @@ export type BrowserExportPayload = {
   brollTransitionsEnabled: boolean;
   quality: (typeof EXPORT_QUALITIES)[number];
   durationSeconds: number;
-  resultUrl: string;
+  resultUrl?: string;
 };
 
 declare global {

@@ -24,7 +24,7 @@ from audio import extract_wav_16k_mono, extract_wav_48k_mono, probe_duration
 from denoise import denoise_audio
 from silence import detect_silences
 from plan import build_plan
-from render import render
+from render import mux_audio, render, render_audio_only
 from deps import check_ffmpeg
 
 
@@ -172,9 +172,38 @@ def process_video(
         )
         mark("video render finished")
 
+        output_original_path = None
+        if denoise_applied:
+            original_audio_cut_path = Path(work_dir) / f"{stem}_cut_original_audio.mp4"
+            original_video_path = Path(output_video_path).with_name(
+                f"{stem}_cut_original.mp4"
+            )
+            try:
+                render_audio_only(
+                    ffmpeg=ffmpeg_bin,
+                    audio_src=Path(audio_48k_path),
+                    dst=original_audio_cut_path,
+                    keep=cut_plan.keep,
+                    speed=speed,
+                )
+                mux_audio(
+                    ffmpeg=ffmpeg_bin,
+                    video_src=Path(output_video_path),
+                    audio_src=original_audio_cut_path,
+                    dst=original_video_path,
+                )
+                output_original_path = str(original_video_path)
+            except Exception as error:
+                print(
+                    f"[CutEngine] original-audio version failed: {error}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
         return {
             "success": True,
             "output_path": output_video_path,
+            "output_original_path": output_original_path,
             "timings": timings,
             "cut_plan": {
                 "source": cut_plan.source,

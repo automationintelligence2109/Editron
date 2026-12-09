@@ -49,6 +49,12 @@ const PREMIUM_STYLES: { id: CinematicPresetId }[] = [
   { id: "cinema-blur" },
   { id: "podcast-karaoke" },
   { id: "minimalist-underline" },
+  { id: "editorial-lockup" },
+  { id: "serif-whisper" },
+  { id: "film-title" },
+  { id: "gold-luxe" },
+  { id: "soft-glass-light" },
+  { id: "golden-underline" },
 ];
 
 const POSITIONS: { value: CaptionPosition; label: string; icon: React.ReactNode }[] = [
@@ -272,6 +278,12 @@ function CinematicStylePreview({ presetId, selected }: { presetId: CinematicPres
     "cinema-blur": "Cinema Blur",
     "podcast-karaoke": "Podcast Karaoke",
     "minimalist-underline": "Minimalist Underline",
+    "editorial-lockup": "Editorial Lockup",
+    "serif-whisper": "Serif Whisper",
+    "film-title": "Film Title",
+    "gold-luxe": "Gold Luxe",
+    "soft-glass-light": "Soft Glass Light",
+    "golden-underline": "Golden Underline",
   };
   const previewText = style.uppercase
     ? presetNames[presetId].toUpperCase()

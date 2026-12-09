@@ -11,6 +11,7 @@ import {
   mapBrollAssetUrls,
   parseMediaRange,
 } from "./export/types";
+import { shouldUseLocalExport } from "./export/development-mode";
 
 test("maps each B-roll clip to a unique local asset URL", () => {
   const urls = mapBrollAssetUrls([
@@ -100,4 +101,30 @@ test("media content types fall back safely for unknown file extensions", () => {
   assert.equal(getMediaContentType("video.mp4"), "video/mp4");
   assert.equal(getMediaContentType("image.png"), "image/png");
   assert.equal(getMediaContentType("asset.unknown"), "application/octet-stream");
+});
+
+test("local export fallback is restricted to development without auth and services", () => {
+  assert.equal(shouldUseLocalExport({
+    NODE_ENV: "development",
+    AUTH_ENABLED: false,
+  }), true);
+  assert.equal(shouldUseLocalExport({
+    NODE_ENV: "development",
+    AUTH_ENABLED: "false",
+    DATABASE_URL: "postgresql://localhost/editron",
+  }), true);
+  assert.equal(shouldUseLocalExport({
+    NODE_ENV: "development",
+    AUTH_ENABLED: false,
+    DATABASE_URL: "postgresql://localhost/editron",
+    REDIS_URL: "redis://localhost:6379",
+  }), false);
+  assert.equal(shouldUseLocalExport({
+    NODE_ENV: "production",
+    AUTH_ENABLED: false,
+  }), false);
+  assert.equal(shouldUseLocalExport({
+    NODE_ENV: "development",
+    AUTH_ENABLED: true,
+  }), false);
 });

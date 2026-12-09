@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { validateServerEnv } from "@/lib/env";
 import { getExportQueue } from "@/lib/export/queue";
 import { exportRequestSchema, isAllowedExternalBrollUrl } from "@/lib/export/types";
+import { shouldUseLocalExport } from "@/lib/export/development-mode";
 import { getUserR2Prefix } from "@/lib/r2";
 import { ensureGuestUser, getAuthenticatedUserId } from "@/lib/server-auth";
 
@@ -16,10 +17,6 @@ export async function POST(request: NextRequest) {
   if (!userId) {
     return NextResponse.json({ error: "Sign in before exporting a video." }, { status: 401 });
   }
-  if (!env.DATABASE_URL || !env.REDIS_URL) {
-    return NextResponse.json({ error: "Video export requires PostgreSQL and Redis." }, { status: 503 });
-  }
-
   let payload: unknown;
   try {
     payload = await request.json();
@@ -36,6 +33,11 @@ export async function POST(request: NextRequest) {
   if (!parsed.data.sourceKey.startsWith(sourcePrefix) || parsed.data.sourceKey.includes("..")) {
     return NextResponse.json({ error: "The video does not belong to this account." }, { status: 403 });
   }
+  if (parsed.data.snapshot.originalSourceKey &&
+    (!parsed.data.snapshot.originalSourceKey.startsWith(sourcePrefix) ||
+      parsed.data.snapshot.originalSourceKey.includes(".."))) {
+    return NextResponse.json({ error: "The original video does not belong to this account." }, { status: 403 });
+  }
 
   const brollPrefix = `${userPrefix}broll/`;
   for (const clip of parsed.data.snapshot.brolls) {
@@ -49,6 +51,13 @@ export async function POST(request: NextRequest) {
   }
   if (parsed.data.snapshot.isAudio) {
     return NextResponse.json({ error: "Video export needs a video source." }, { status: 400 });
+  }
+
+  if (!env.DATABASE_URL || !env.REDIS_URL) {
+    if (shouldUseLocalExport(env)) {
+      return NextResponse.json({ localFallback: true }, { status: 503 });
+    }
+    return NextResponse.json({ error: "Video export requires PostgreSQL and Redis." }, { status: 503 });
   }
 
   const jobId = randomUUID();

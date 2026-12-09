@@ -48,6 +48,13 @@ const styleSchema = z.object({
   activeWordFontFamily: z.string().max(100).optional(),
   activeWordFontStyle: z.enum(["normal", "italic"]).optional(),
   activeWordFontWeight: z.number().finite().min(100).max(900).optional(),
+  layoutMode: z.enum(["flow", "emphasis-stack"]).optional(),
+  emphasisFontFamily: z.string().max(100).optional(),
+  emphasisFontStyle: z.enum(["normal", "italic"]).optional(),
+  emphasisFontWeight: z.number().finite().min(100).max(900).optional(),
+  emphasisScale: z.number().finite().min(1).max(6).optional(),
+  emphasisLetterSpacing: z.number().finite().min(-1).max(1).optional(),
+  stackOverlap: z.number().finite().min(0).max(1).optional(),
   hyperStyleId: z.enum([
     "clean",
     "pop-cinematic",
@@ -63,6 +70,12 @@ const styleSchema = z.object({
     "cinema-blur",
     "podcast-karaoke",
     "minimalist-underline",
+    "editorial-lockup",
+    "serif-whisper",
+    "film-title",
+    "gold-luxe",
+    "soft-glass-light",
+    "golden-underline",
   ]).nullable().optional(),
   posX: z.number().finite(),
   posY: z.number().finite(),
@@ -99,6 +112,8 @@ export const projectSnapshotSchema = z.object({
   wordsPerCaption: z.number().int().min(1).max(12),
   autoEmojiEnabled: z.boolean(),
   brollTransitionsEnabled: z.boolean().optional(),
+  noiseReductionEnabled: z.boolean().optional(),
+  originalSourceKey: z.string().min(1).max(1_000).optional(),
 });
 
 export const createProjectSchema = z.object({
@@ -130,6 +145,7 @@ export const projectDetailsSchema = z.object({
     snapshot: projectSnapshotSchema,
   }),
   videoUrl: z.string().url(),
+  originalVideoUrl: z.string().url().optional(),
 });
 
 export const projectCreatedSchema = z.object({

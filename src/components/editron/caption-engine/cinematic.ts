@@ -19,6 +19,12 @@ const HYPER_STYLE_LABELS: Record<CinematicPresetId, string> = {
   "cinema-blur": "Cinema Blur",
   "podcast-karaoke": "Podcast Karaoke",
   "minimalist-underline": "Minimalist Underline",
+  "editorial-lockup": "Editorial Lockup",
+  "serif-whisper": "Serif Whisper",
+  "film-title": "Film Title",
+  "gold-luxe": "Gold Luxe",
+  "soft-glass-light": "Soft Glass Light",
+  "golden-underline": "Golden Underline",
 };
 
 export const HYPER_STYLES = (Object.keys(HYPER_STYLE_LABELS) as CinematicPresetId[]).map((id) => ({

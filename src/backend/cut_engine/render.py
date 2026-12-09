@@ -259,3 +259,137 @@ def render(
     ).strip()
 
     return float(output_duration)
+
+
+def build_audio_only_filter(
+    keep: list[tuple[float, float]],
+    speed: float = 1.0,
+    fade: float = 0.040,
+    highpass_hz: int = 80,
+    compressor_threshold_db: float = -22.0,
+    compressor_ratio: float = 2.5,
+    deess_db: float = -2.5,
+    loudnorm_i: float = -16.0,
+    loudnorm_tp: float = -1.5,
+) -> str:
+    n = len(keep)
+    if n == 0:
+        raise ValueError("Cut plan contains no audio segments")
+
+    if abs(speed - 1.0) < 1e-6:
+        parts = [
+            f"[0:a]asplit={n}" + "".join(f"[as{i}]" for i in range(n))
+        ]
+    else:
+        parts = [
+            f"[0:a]atempo={speed},asplit={n}"
+            + "".join(f"[as{i}]" for i in range(n))
+        ]
+
+    labels: list[str] = []
+    for i, (start, end) in enumerate(keep):
+        duration = end - start
+        fade_duration = min(fade, duration / 3)
+        parts.append(
+            f"[as{i}]atrim=start={start:.3f}:end={end:.3f},"
+            f"asetpts=PTS-STARTPTS,"
+            f"afade=t=in:curve=tri:st=0:d={fade_duration:.3f},"
+            f"afade=t=out:curve=tri:st={duration-fade_duration:.3f}:"
+            f"d={fade_duration:.3f}[a{i}]"
+        )
+        labels.append(f"[a{i}]")
+
+    concat = "".join(labels) + f"concat=n={n}:v=0:a=1[ac]"
+    audio_chain_parts = [f"[ac]highpass=f={highpass_hz}"]
+
+    if compressor_ratio > 1.0:
+        audio_chain_parts.append(
+            f"acompressor=threshold={compressor_threshold_db}dB:"
+            f"ratio={compressor_ratio}:attack=10:release=200:makeup=2"
+        )
+
+    if deess_db < 0:
+        audio_chain_parts.append(
+            f"equalizer=f=6500:t=q:w=3:g={deess_db}"
+        )
+
+    audio_chain_parts.append(
+        f"loudnorm=I={loudnorm_i}:TP={loudnorm_tp}:LRA=11"
+    )
+    audio_chain = ",".join(audio_chain_parts) + "[aout]"
+    return ";".join(parts + [concat, audio_chain])
+
+
+def render_audio_only(
+    *,
+    ffmpeg: str,
+    audio_src: Path,
+    dst: Path,
+    keep: list[tuple[float, float]],
+    speed: float = 1.0,
+) -> None:
+    filter_complex = build_audio_only_filter(keep, speed=speed)
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-i",
+            str(audio_src),
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[aout]",
+            "-vn",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+            str(dst),
+        ],
+        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        text=True,
+    )
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr[-4000:])
+        raise RuntimeError("ffmpeg audio render failed: " + result.stderr[-1500:])
+
+
+def mux_audio(
+    *,
+    ffmpeg: str,
+    video_src: Path,
+    audio_src: Path,
+    dst: Path,
+) -> None:
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-i",
+            str(video_src),
+            "-i",
+            str(audio_src),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(dst),
+        ],
+        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        text=True,
+    )
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr[-4000:])
+        raise RuntimeError("ffmpeg audio mux failed: " + result.stderr[-1500:])

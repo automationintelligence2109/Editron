@@ -36,7 +36,13 @@ export type CinematicPresetId =
   | "apple-glass-pill"
   | "cinema-blur"
   | "podcast-karaoke"
-  | "minimalist-underline";
+  | "minimalist-underline"
+  | "editorial-lockup"
+  | "serif-whisper"
+  | "film-title"
+  | "gold-luxe"
+  | "soft-glass-light"
+  | "golden-underline";
 
 export type CaptionStyle = {
   fontFamily: string; // value key from EDITRON_FONTS
@@ -67,6 +73,13 @@ export type CaptionStyle = {
   activeWordFontFamily?: string;
   activeWordFontStyle?: "normal" | "italic";
   activeWordFontWeight?: number;
+  layoutMode?: "flow" | "emphasis-stack";
+  emphasisFontFamily?: string;
+  emphasisFontStyle?: "normal" | "italic";
+  emphasisFontWeight?: number;
+  emphasisScale?: number;
+  emphasisLetterSpacing?: number;
+  stackOverlap?: number;
   hyperStyleId?: CinematicPresetId | null;
   posX: number; // X position in pixels or percentage
   posY: number; // Y position in pixels or percentage
@@ -271,6 +284,113 @@ export const CINEMATIC_PRESETS: Record<CinematicPresetId, Partial<CaptionStyle>>
     shadowBlur: 20,
     shadowOffsetY: 4,
   },
+  "editorial-lockup": {
+    fontFamily: "inter",
+    fontWeight: 500,
+    textColor: "#FFFFFF",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: false,
+    uppercase: false,
+    letterSpacing: -0.02,
+    letterSpacingUnit: "em",
+    animationType: "blur-reveal",
+    layoutMode: "emphasis-stack",
+    emphasisFontFamily: "instrument-serif",
+    emphasisFontStyle: "italic",
+    emphasisFontWeight: 400,
+    emphasisScale: 2.8,
+    emphasisLetterSpacing: -0.04,
+    stackOverlap: 0.18,
+    shadowColor: "rgba(0,0,0,0.5)",
+    shadowBlur: 24,
+    shadowOffsetY: 4,
+  },
+  "serif-whisper": {
+    fontFamily: "instrument-serif",
+    fontWeight: 400,
+    textColor: "#FFFFFF",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: true,
+    uppercase: false,
+    letterSpacing: -0.01,
+    letterSpacingUnit: "em",
+    animationType: "blur-reveal",
+    shadowColor: "rgba(0,0,0,0.45)",
+    shadowBlur: 20,
+    shadowOffsetY: 4,
+  },
+  "film-title": {
+    fontFamily: "playfair-display",
+    fontWeight: 400,
+    textColor: "#F5F1E8",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: false,
+    uppercase: true,
+    letterSpacing: 0.22,
+    letterSpacingUnit: "em",
+    animationType: "blur-reveal",
+    shadowColor: "rgba(0,0,0,0.45)",
+    shadowBlur: 20,
+    shadowOffsetY: 4,
+  },
+  "gold-luxe": {
+    fontFamily: "playfair-display",
+    fontWeight: 700,
+    textColor: "#E8C987",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: false,
+    uppercase: false,
+    letterSpacing: 0.04,
+    letterSpacingUnit: "em",
+    animationType: "karaoke-dim",
+    inactiveOpacity: 0.45,
+    shadowColor: "rgba(0,0,0,0.55)",
+    shadowBlur: 18,
+    shadowOffsetY: 3,
+  },
+  "soft-glass-light": {
+    fontFamily: "outfit",
+    fontWeight: 600,
+    textColor: "#111111",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: false,
+    uppercase: false,
+    letterSpacing: 0,
+    animationType: "glass-pill",
+    pillColor: "rgba(255,255,255,0.85)",
+    pillBorder: "rgba(255,255,255,0.6)",
+    pillBorderRadius: 14,
+    pillPaddingX: 10,
+    pillPaddingY: 5,
+    shadowColor: "rgba(0,0,0,0)",
+    shadowBlur: 0,
+  },
+  "golden-underline": {
+    fontFamily: "space-grotesk",
+    fontWeight: 600,
+    textColor: "#FFFFFF",
+    bgColor: "#000000",
+    bgOpacity: 0,
+    bold: false,
+    italic: false,
+    uppercase: false,
+    letterSpacing: 0,
+    animationType: "underline",
+    accentColor: "#FFD166",
+    shadowColor: "rgba(0,0,0,0.45)",
+    shadowBlur: 20,
+    shadowOffsetY: 4,
+  },
 };
 
 export function getCaptionPositionBase(position: CaptionPosition): number {
@@ -289,6 +409,7 @@ export type CaptionWordLayout = {
   centerX: number;
   centerY: number;
   width: number;
+  isEmphasis?: boolean;
 };
 
 export function getCaptionWords(segment: CaptionSegment): WordTimestamp[] {
@@ -457,6 +578,122 @@ export function layoutCaptionWords(
   });
 
   return { words: placements, width, height, lineHeight };
+}
+
+export function pickEmphasisWordIndex(words: WordTimestamp[]): number {
+  if (!words.length) return -1;
+  if (words.length === 1) return 0;
+
+  let bestIndex = -1;
+  let bestLength = 0;
+  words.forEach((word, index) => {
+    const length = Array.from(word.word).filter((character) =>
+      /[\p{L}\p{N}]/u.test(character),
+    ).length;
+    if (length >= bestLength) {
+      bestLength = length;
+      bestIndex = index;
+    }
+  });
+
+  return bestLength < 4 ? -1 : bestIndex;
+}
+
+export function layoutEmphasisStack(
+  words: WordTimestamp[],
+  emphasisIndex: number,
+  maxWidth: number,
+  fontSize: number,
+  emphasisFontSize: number,
+  measureSmallWord: (word: string, index: number) => number,
+  measureEmphasisWord: (word: string, index: number) => number,
+  spaceWidth: number,
+  stackOverlap = 0,
+): { words: CaptionWordLayout[]; width: number; height: number; lineHeight: number } {
+  const lineHeight = fontSize * 1.1;
+  if (!words.length) return { words: [], width: 0, height: 0, lineHeight };
+  if (emphasisIndex < 0 || emphasisIndex >= words.length) {
+    const layout = layoutCaptionWords(words, maxWidth, fontSize, measureSmallWord, spaceWidth);
+    return { ...layout, words: layout.words.map((word) => ({ ...word, isEmphasis: false })) };
+  }
+
+  type SmallLine = { words: Array<{ index: number; width: number }>; width: number };
+  const wrapSmallWords = (start: number, end: number): SmallLine[] => {
+    const lines: SmallLine[] = [];
+    let line: SmallLine = { words: [], width: 0 };
+    for (let index = start; index < end; index += 1) {
+      const width = Math.max(0, measureSmallWord(words[index].word, index));
+      const nextWidth = line.width + (line.words.length ? spaceWidth : 0) + width;
+      if (line.words.length && nextWidth > maxWidth) {
+        lines.push(line);
+        line = { words: [], width: 0 };
+      }
+      line.width += (line.words.length ? spaceWidth : 0) + width;
+      line.words.push({ index, width });
+    }
+    if (line.words.length) lines.push(line);
+    return lines;
+  };
+
+  const beforeLines = wrapSmallWords(0, emphasisIndex);
+  const afterLines = wrapSmallWords(emphasisIndex + 1, words.length);
+  const emphasisWidth = Math.max(
+    0,
+    measureEmphasisWord(words[emphasisIndex].word, emphasisIndex),
+  );
+  const emphasisLineHeight = emphasisFontSize * 1.1;
+  const overlap = Number.isFinite(stackOverlap)
+    ? Math.max(0, Math.min(1, stackOverlap)) * fontSize
+    : 0;
+  const beforeCenters = beforeLines.map((_, index) =>
+    (index - (beforeLines.length - 1)) * lineHeight,
+  );
+  const emphasisCenter = beforeLines.length
+    ? beforeCenters[beforeCenters.length - 1] +
+      (lineHeight + emphasisLineHeight) / 2 - overlap
+    : 0;
+  const afterCenters = afterLines.map((_, index) =>
+    emphasisCenter + (emphasisLineHeight + lineHeight) / 2 + index * lineHeight,
+  );
+  const top = beforeLines.length
+    ? beforeCenters[0] - lineHeight / 2
+    : emphasisCenter - emphasisLineHeight / 2;
+  const bottom = afterLines.length
+    ? afterCenters[afterCenters.length - 1] + lineHeight / 2
+    : emphasisCenter + emphasisLineHeight / 2;
+  const verticalOffset = (top + bottom) / 2;
+  const placements: CaptionWordLayout[] = [];
+
+  const addSmallLine = (line: SmallLine, centerY: number) => {
+    let cursor = -line.width / 2;
+    line.words.forEach((word) => {
+      placements.push({
+        index: word.index,
+        centerX: cursor + word.width / 2,
+        centerY: centerY - verticalOffset,
+        width: word.width,
+        isEmphasis: false,
+      });
+      cursor += word.width + spaceWidth;
+    });
+  };
+
+  beforeLines.forEach((line, index) => addSmallLine(line, beforeCenters[index]));
+  placements.push({
+    index: emphasisIndex,
+    centerX: 0,
+    centerY: emphasisCenter - verticalOffset,
+    width: emphasisWidth,
+    isEmphasis: true,
+  });
+  afterLines.forEach((line, index) => addSmallLine(line, afterCenters[index]));
+
+  return {
+    words: placements,
+    width: Math.max(emphasisWidth, ...beforeLines.map((line) => line.width), ...afterLines.map((line) => line.width)),
+    height: bottom - top,
+    lineHeight,
+  };
 }
 
 // Simulate word-timed segments by distributing text evenly across an estimated duration.

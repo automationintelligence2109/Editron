@@ -75,3 +75,9 @@ export async function updateProject(
     body: JSON.stringify(input),
   });
 }
+
+export async function deleteProject(id: string): Promise<void> {
+  await requestJson(`/api/projects/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}

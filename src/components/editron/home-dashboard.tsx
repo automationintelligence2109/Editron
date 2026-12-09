@@ -2,11 +2,23 @@
 
 import { useEffect, useState } from "react";
 import { signIn, useSession } from "next-auth/react";
-import { ArrowUpRight, Captions, Clapperboard, Clock3, Scissors } from "lucide-react";
-import { getRecentProjects } from "@/lib/recent-projects";
+import { ArrowUpRight, AudioWaveform, Captions, Clapperboard, Clock3, Scissors, Sparkles, Trash2 } from "lucide-react";
+import { deleteProject, getRecentProjects } from "@/lib/recent-projects";
 import type { ProjectSummary } from "@/lib/project-state";
 import { LiquidMetalBorder } from "./liquid-metal-border";
 import { useGuestSession } from "@/app/providers";
+import { toast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 
 const AUTH_ENABLED = process.env.NEXT_PUBLIC_AUTH_ENABLED === "true";
 
@@ -26,15 +38,46 @@ const FEATURES = [
     description: "Finds key words in your speech and adds relevant B-roll clips.",
     icon: Clapperboard,
   },
+  {
+    title: "B-roll transitions",
+    description: "Adds smooth cinematic transitions between your B-roll cuts.",
+    icon: Sparkles,
+  },
+  {
+    title: "Noise reduction",
+    description: "Removes background noise from your voice automatically when you start editing.",
+    icon: AudioWaveform,
+  },
 ];
 
 function ProjectCard({
   project,
   onOpen,
+  onDelete,
 }: {
   project: ProjectSummary;
   onOpen: () => void;
+  onDelete: () => Promise<void>;
 }) {
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDelete = async () => {
+    setIsDeleting(true);
+    try {
+      await onDelete();
+      setDeleteDialogOpen(false);
+    } catch (error) {
+      toast({
+        title: "Could not delete project",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <article
       role="button"
@@ -63,6 +106,37 @@ function ProjectCard({
           <Clapperboard className="size-3" />
           Saved project
         </span>
+        <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+          <AlertDialogTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Delete ${project.name}`}
+              disabled={isDeleting}
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+              className="absolute right-3 top-3 size-8 bg-black/70 text-white hover:bg-red-950 hover:text-red-200"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this project?</AlertDialogTitle>
+              <AlertDialogDescription>This can&apos;t be undone.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+              <Button variant="destructive" onClick={() => void handleDelete()} disabled={isDeleting}>
+                Delete
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
       <div className="flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
@@ -228,6 +302,12 @@ export function HomeDashboard({
                   key={project.id}
                   project={project}
                   onOpen={() => onOpenProject(project.id)}
+                  onDelete={async () => {
+                    await deleteProject(project.id);
+                    setProjects((currentProjects) =>
+                      currentProjects.filter((currentProject) => currentProject.id !== project.id),
+                    );
+                  }}
                 />
               ))}
             </div>

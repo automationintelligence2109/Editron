@@ -5,7 +5,9 @@ import {
   getCaptionWordRenderState,
   getCaptionWords,
   getEaseOutProgress,
+  layoutEmphasisStack,
   layoutCaptionWords,
+  pickEmphasisWordIndex,
   activeSegmentIndex,
   type CaptionSegment,
   type CaptionStyle,
@@ -167,6 +169,11 @@ function drawCaption(
   const maxWidth = width * 0.88;
   const words = getCaptionWords(segment);
   if (!words.length) return;
+  const emphasisWordIndex =
+    style.layoutMode === "emphasis-stack" && words.length > 1
+      ? pickEmphasisWordIndex(words)
+      : -1;
+  const emphasisFontSize = fontSize * (style.emphasisScale ?? 1);
 
   ctx.save();
   const letterSpacing =
@@ -175,6 +182,13 @@ function drawCaption(
       : style.letterSpacing) * scale;
   const activeWordIndex = getActiveWordIndex(words, timeSeconds);
   const fontForWord = (index: number) => {
+    if (index === emphasisWordIndex && emphasisWordIndex >= 0) {
+      return {
+        family: getFontFamily(style.emphasisFontFamily ?? style.fontFamily),
+        weight: style.emphasisFontWeight ?? 400,
+        italic: style.emphasisFontStyle ?? "normal",
+      };
+    }
     const activeWordFontFamily = style.animationType === "slide-up" &&
       index === activeWordIndex &&
       style.activeWordFontFamily;
@@ -190,24 +204,51 @@ function drawCaption(
         : style.italic ? "italic" : "normal",
     };
   };
-  const configureFont = (index: number) => {
+  const configureFont = (index: number, size = fontSize) => {
     const currentFont = fontForWord(index);
-    ctx.font = `${currentFont.italic} ${currentFont.weight} ${fontSize}px ${currentFont.family}`;
-    if ("letterSpacing" in ctx) ctx.letterSpacing = `${letterSpacing}px`;
+    ctx.font = `${currentFont.italic} ${currentFont.weight} ${size}px ${currentFont.family}`;
+    if ("letterSpacing" in ctx) {
+      const currentLetterSpacing = index === emphasisWordIndex && emphasisWordIndex >= 0
+        ? (style.emphasisLetterSpacing ?? 0) * style.fontSize *
+          (style.emphasisScale ?? 1) * scale
+        : letterSpacing;
+      ctx.letterSpacing = `${currentLetterSpacing}px`;
+    }
   };
-  const layout = layoutCaptionWords(
-    words,
-    maxWidth,
-    fontSize,
-    (word, index) => {
-      configureFont(index);
-      return ctx.measureText(style.uppercase ? word.toUpperCase() : word).width;
-    },
-    (() => {
-      configureFont(-1);
-      return ctx.measureText(" ").width;
-    })(),
-  );
+  const layout = emphasisWordIndex >= 0
+    ? layoutEmphasisStack(
+        words,
+        emphasisWordIndex,
+        maxWidth,
+        fontSize,
+        emphasisFontSize,
+        (word, index) => {
+          configureFont(index, fontSize);
+          return ctx.measureText(style.uppercase ? word.toUpperCase() : word).width;
+        },
+        (word, index) => {
+          configureFont(index, emphasisFontSize);
+          return ctx.measureText(style.uppercase ? word.toUpperCase() : word).width;
+        },
+        (() => {
+          configureFont(-1);
+          return ctx.measureText(" ").width;
+        })(),
+        style.stackOverlap,
+      )
+    : layoutCaptionWords(
+        words,
+        maxWidth,
+        fontSize,
+        (word, index) => {
+          configureFont(index);
+          return ctx.measureText(style.uppercase ? word.toUpperCase() : word).width;
+        },
+        (() => {
+          configureFont(-1);
+          return ctx.measureText(" ").width;
+        })(),
+      );
   if (!layout.words.length) {
     ctx.restore();
     return;
@@ -286,6 +327,8 @@ function drawCaption(
       style.inactiveOpacity,
     );
     const currentFont = fontForWord(placement.index);
+    const isEmphasis = emphasisWordIndex >= 0 && placement.isEmphasis === true;
+    const wordFontSize = isEmphasis ? emphasisFontSize : fontSize;
     const displayWord = style.uppercase ? word.word.toUpperCase() : word.word;
 
     ctx.save();
@@ -296,7 +339,14 @@ function drawCaption(
     ctx.shadowBlur = (style.shadowBlur ?? 8) * scale;
     ctx.shadowOffsetX = (style.shadowOffsetX ?? 0) * scale;
     ctx.shadowOffsetY = (style.shadowOffsetY ?? 2) * scale;
-    ctx.font = `${currentFont.italic} ${currentFont.weight} ${fontSize}px ${currentFont.family}`;
+    ctx.font = `${currentFont.italic} ${currentFont.weight} ${wordFontSize}px ${currentFont.family}`;
+    if (emphasisWordIndex >= 0 && "letterSpacing" in ctx) {
+      const wordLetterSpacing = isEmphasis
+        ? (style.emphasisLetterSpacing ?? 0) * style.fontSize *
+          (style.emphasisScale ?? 1) * scale
+        : letterSpacing;
+      ctx.letterSpacing = `${wordLetterSpacing}px`;
+    }
     ctx.translate(placement.centerX, placement.centerY + wordState.translateY * scale);
     ctx.scale(wordState.scale, wordState.scale);
     ctx.fillText(displayWord, 0, 0);
@@ -306,7 +356,7 @@ function drawCaption(
       const underlineHeight = 3 * scale;
       const underlineWidth = placement.width * wordState.underlineProgress;
       const underlineX = placement.centerX - placement.width / 2;
-      const underlineY = placement.centerY + fontSize * 0.68;
+      const underlineY = placement.centerY + wordFontSize * 0.68;
       ctx.save();
       ctx.shadowColor = "transparent";
       ctx.beginPath();

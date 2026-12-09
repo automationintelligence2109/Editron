@@ -27,6 +27,7 @@ const transcriptionResultSchema = z.object({
   captionCount: z.number().int().min(0).max(50_000),
   mode: z.enum(["transcribe", "translate"]),
   sourceKey: z.string().min(1).max(1_000),
+  originalSourceKey: z.string().min(1).max(1_000).optional(),
   elapsedMs: z.number().int().nonnegative(),
   timingSource: z.enum(["word", "estimated"]).optional(),
   denoiseApplied: z.boolean().optional(),
@@ -48,7 +49,10 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "Processing job not found." }, { status: 404 });
     }
 
-    let localResult: (TranscriptionResult & { tightenedVideoUrl: string }) | null = null;
+    let localResult: (TranscriptionResult & {
+      tightenedVideoUrl: string;
+      originalVideoUrl?: string;
+    }) | null = null;
     if (localJob.status === "SUCCEEDED" && localJob.result) {
       const parsedResult = transcriptionResultSchema.safeParse(localJob.result);
       if (!parsedResult.success) {
@@ -59,9 +63,17 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
         parsedResult.data.sourceKey.includes("..")) {
         return NextResponse.json({ error: "Processing result is invalid." }, { status: 500 });
       }
+      if (parsedResult.data.originalSourceKey &&
+        (!parsedResult.data.originalSourceKey.startsWith(expectedPrefix) ||
+          parsedResult.data.originalSourceKey.includes(".."))) {
+        return NextResponse.json({ error: "Processing result is invalid." }, { status: 500 });
+      }
       localResult = {
         ...parsedResult.data,
         tightenedVideoUrl: await createR2ReadUrl(parsedResult.data.sourceKey),
+        ...(parsedResult.data.originalSourceKey
+          ? { originalVideoUrl: await createR2ReadUrl(parsedResult.data.originalSourceKey) }
+          : {}),
       };
     }
 
@@ -90,7 +102,10 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     return NextResponse.json({ error: "Processing job not found." }, { status: 404 });
   }
 
-  let result: (TranscriptionResult & { tightenedVideoUrl: string }) | null = null;
+  let result: (TranscriptionResult & {
+    tightenedVideoUrl: string;
+    originalVideoUrl?: string;
+  }) | null = null;
   if (job.status === TranscriptionJobStatus.SUCCEEDED) {
     if (!job.result) {
       console.error(`[Transcribe] Completed job ${jobId} has no result.`);
@@ -107,9 +122,17 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
       if (!savedResult.sourceKey.startsWith(expectedPrefix) || savedResult.sourceKey.includes("..")) {
         throw new Error("The result media does not belong to this account.");
       }
+      if (savedResult.originalSourceKey &&
+        (!savedResult.originalSourceKey.startsWith(expectedPrefix) ||
+          savedResult.originalSourceKey.includes(".."))) {
+        throw new Error("The original-audio media does not belong to this account.");
+      }
       result = {
         ...savedResult,
         tightenedVideoUrl: await createR2ReadUrl(savedResult.sourceKey),
+        ...(savedResult.originalSourceKey
+          ? { originalVideoUrl: await createR2ReadUrl(savedResult.originalSourceKey) }
+          : {}),
       };
     } catch (error) {
       console.error(`[Transcribe] Could not load result for job ${jobId}:`, error);

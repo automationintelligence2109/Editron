@@ -62,6 +62,11 @@ export async function POST(request: NextRequest) {
     if (!payload.data.sourceKey.startsWith(prefix) || payload.data.sourceKey.includes("..")) {
       return NextResponse.json({ error: "The project media does not belong to this account." }, { status: 403 });
     }
+    if (payload.data.snapshot.originalSourceKey &&
+      (!payload.data.snapshot.originalSourceKey.startsWith(prefix) ||
+        payload.data.snapshot.originalSourceKey.includes(".."))) {
+      return NextResponse.json({ error: "The original project media does not belong to this account." }, { status: 403 });
+    }
     const brollPrefix = `${getUserR2Prefix(userId)}broll/`;
     const brollKeys = payload.data.snapshot.brolls.flatMap((clip) =>
       [clip.sourceKey, clip.thumbnailKey].filter((key): key is string => Boolean(key)),

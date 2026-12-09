@@ -23,6 +23,7 @@ export type TranscriptionResult = {
   captionCount: number;
   mode: TranscriptionJobData["mode"];
   sourceKey: string;
+  originalSourceKey?: string;
   elapsedMs: number;
   timingSource: TimingSource;
   denoiseApplied?: boolean;

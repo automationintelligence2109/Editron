@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Play, Pause } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { BRollClip } from "@/lib/broll";
+import { BROLL_CONFIG } from "@/lib/broll-config";
 
 type BrollTrimmerModalProps = {
   clip: BRollClip;
@@ -65,7 +66,7 @@ export function BrollTrimmerModal({ clip, onApply, onCancel }: BrollTrimmerModal
               const d = event.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) {
                 setDuration(d);
-                setRange([0, d]);
+                setRange([0, Math.min(BROLL_CONFIG.DEFAULT_TRIM_SECONDS, d)]);
               }
             }}
             onTimeUpdate={(event) => {

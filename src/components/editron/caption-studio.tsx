@@ -80,6 +80,8 @@ import { isInterruptedPlayback } from "@/lib/media-playback";
 import { hasUnsavedWorkspaceWork } from "@/lib/workspace-session";
 import { brollBelongsToSegment, regroupCaptions } from "@/lib/caption-regroup";
 import { exportQueuedSchema, exportStatusSchema } from "@/lib/export/types";
+import type { BrowserExportPayload } from "@/lib/export/types";
+import { renderExport } from "./export-renderer";
 
 type Stage = "idle" | "uploading" | "queued" | "transcribing" | "timing" | "done" | "error";
 
@@ -131,8 +133,11 @@ export function CaptionStudio({
   const reduceMotion = useReducedMotion();
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [originalVideoUrl, setOriginalVideoUrl] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState("");
   const [sourceKey, setSourceKey] = useState<string | null>(null);
+  const [originalSourceKey, setOriginalSourceKey] = useState<string | null>(null);
+  const [noiseReductionEnabled, setNoiseReductionEnabled] = useState(true);
   const [savedProjectId, setSavedProjectId] = useState<string | null>(null);
   const [projectLoadState, setProjectLoadState] = useState<"loading" | "ready" | "error">(
     projectId ? "loading" : "ready",
@@ -166,6 +171,7 @@ export function CaptionStudio({
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const saveRevisionRef = useRef(0);
   const projectSnapshotRef = useRef<ProjectSnapshot | null>(null);
+  const videoSwapRestoreRef = useRef<{ currentTime: number; wasPlaying: boolean } | null>(null);
 
   const fetchSuggestions = async (requestId: number) => {
     if (!segments.length) return;
@@ -323,17 +329,25 @@ export function CaptionStudio({
   const [exportProgress, setExportProgress] = useState(0);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [exportDownloadUrl, setExportDownloadUrl] = useState<string | null>(null);
-  const [exportVideoUrl, setExportVideoUrl] = useState<string | null>(null);
+  const [, setExportVideoUrl] = useState<string | null>(null);
   const exportStorageKey = sourceKey ? `editron-export-job:${sourceKey}` : null;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const localExportCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const localExportObjectUrlRef = useRef<string | null>(null);
   const exportPollControllerRef = useRef<AbortController | null>(null);
   const loadedInitialFileRef = useRef<File | null>(null);
   const generationRequestIdRef = useRef(0);
   const generationAbortControllerRef = useRef<AbortController | null>(null);
   const [dragOver, setDragOver] = useState(false);
+
+  useEffect(() => () => {
+    if (localExportObjectUrlRef.current) {
+      URL.revokeObjectURL(localExportObjectUrlRef.current);
+    }
+  }, []);
 
   const watchExport = useCallback(async (jobId: string, storageKey: string): Promise<void> => {
     exportPollControllerRef.current?.abort();
@@ -402,9 +416,10 @@ export function CaptionStudio({
             document.body.appendChild(link);
             link.click();
             link.remove();
-            setExportMsg("MP4 ready. Download started; use the button below if it does not appear in Downloads.");
+            setExportMsg("Exported successfully.");
+            toast({ title: "Exported successfully", description: "Your MP4 is ready." });
           } else {
-            setExportMsg("MP4 ready. Use Download MP4 to save it to your Downloads folder.");
+            setExportMsg("Exported successfully.");
           }
           return;
         }
@@ -468,6 +483,8 @@ export function CaptionStudio({
     wordsPerCaption,
     autoEmojiEnabled: true,
     brollTransitionsEnabled,
+    noiseReductionEnabled,
+    ...(originalSourceKey ? { originalSourceKey } : {}),
   }), [
     sourceName,
     isAudio,
@@ -477,6 +494,8 @@ export function CaptionStudio({
     aspectRatio,
     wordsPerCaption,
     brollTransitionsEnabled,
+    noiseReductionEnabled,
+    originalSourceKey,
   ]);
 
   useEffect(() => {
@@ -556,6 +575,8 @@ export function CaptionStudio({
     aspectRatio,
     wordsPerCaption,
     brollTransitionsEnabled,
+    noiseReductionEnabled,
+    originalSourceKey,
     onSavedProjectChange,
     saveRetry,
   ]);
@@ -589,6 +610,10 @@ export function CaptionStudio({
       setFile(f);
       setSourceName(f.name);
       setSourceKey(null);
+      setOriginalSourceKey(null);
+      setOriginalVideoUrl(null);
+      setNoiseReductionEnabled(true);
+      videoSwapRestoreRef.current = null;
       sourceKeyRef.current = null;
       setSavedProjectId(null);
       onSavedProjectChange?.(null);
@@ -633,7 +658,7 @@ export function CaptionStudio({
 
     let isCurrent = true;
     getProject(projectId)
-      .then(({ project, videoUrl: savedVideoUrl }) => {
+      .then(({ project, videoUrl: savedVideoUrl, originalVideoUrl: savedOriginalVideoUrl }) => {
         if (!isCurrent) return;
 
         const snapshot = project.snapshot;
@@ -648,6 +673,10 @@ export function CaptionStudio({
         setSavedProjectId(project.id);
         projectIdRef.current = project.id;
         setSourceKey(project.sourceKey);
+        setOriginalSourceKey(snapshot.originalSourceKey ?? null);
+        setOriginalVideoUrl(savedOriginalVideoUrl ?? null);
+        setNoiseReductionEnabled(snapshot.noiseReductionEnabled ?? true);
+        videoSwapRestoreRef.current = null;
         sourceKeyRef.current = project.sourceKey;
         setSourceName(snapshot.sourceName);
         setIsAudio(snapshot.isAudio);
@@ -785,6 +814,13 @@ export function CaptionStudio({
 
       if (requestId !== generationRequestIdRef.current) return;
       if (typeof data.tightenedVideoUrl === "string") setVideoUrl(data.tightenedVideoUrl);
+      setOriginalVideoUrl(
+        typeof data.originalVideoUrl === "string" ? data.originalVideoUrl : null,
+      );
+      setOriginalSourceKey(
+        typeof data.originalSourceKey === "string" ? data.originalSourceKey : null,
+      );
+      setNoiseReductionEnabled(true);
       if (typeof data.sourceKey !== "string" || !data.sourceKey) {
         throw new Error("The processed video was not saved to project storage.");
       }
@@ -1117,19 +1153,25 @@ export function CaptionStudio({
 
   const exportVideo = async (): Promise<void> => {
     if (!segments.length || !videoUrl || !sourceKey || !exportStorageKey || isAudio || duration <= 0) return;
+    const activeSourceKey =
+      noiseReductionEnabled || !originalSourceKey ? sourceKey : originalSourceKey;
 
     setIsExportingVideo(true);
     setExportProgress(0);
     setExportDownloadUrl(null);
     setExportVideoUrl(null);
     setExportMsg("Starting server export…");
+    if (localExportObjectUrlRef.current) {
+      URL.revokeObjectURL(localExportObjectUrlRef.current);
+      localExportObjectUrlRef.current = null;
+    }
 
     try {
       const enqueueResponse = await fetch("/api/exports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sourceKey,
+          sourceKey: activeSourceKey,
           quality: exportQuality,
           durationSeconds: duration,
           snapshot: projectSnapshot,
@@ -1137,6 +1179,77 @@ export function CaptionStudio({
       });
       const enqueueBody: unknown = await enqueueResponse.json();
       if (!enqueueResponse.ok) {
+        const localFallback = enqueueBody && typeof enqueueBody === "object" &&
+          "localFallback" in enqueueBody && enqueueBody.localFallback === true;
+        if (localFallback) {
+          const canvas = localExportCanvasRef.current;
+          if (!canvas) throw new Error("The local export renderer is not ready.");
+
+          const brollUrls = Object.fromEntries(projectSnapshot.brolls.map((clip) => [
+            clip.id,
+            clip.sourceKey
+              ? `/api/media?key=${encodeURIComponent(clip.sourceKey)}`
+              : `/api/exports/external-media?url=${encodeURIComponent(clip.previewUrl)}`,
+          ]));
+          const payload: BrowserExportPayload = {
+            sourceUrl: `/api/media?key=${encodeURIComponent(activeSourceKey)}`,
+            brollUrls,
+            segments: projectSnapshot.segments,
+            style: projectSnapshot.style,
+            brolls: projectSnapshot.brolls,
+            brollTransitionsEnabled: projectSnapshot.brollTransitionsEnabled ?? true,
+            quality: exportQuality,
+            durationSeconds: duration,
+          };
+
+          setExportMsg("Rendering video in this browser…");
+          const previousReporter = window.reportEditronProgress;
+          window.reportEditronProgress = async (progress) => {
+            setExportProgress(progress);
+          };
+          let webm: Blob;
+          try {
+            webm = await renderExport(canvas, payload);
+          } finally {
+            window.reportEditronProgress = previousReporter;
+          }
+
+          setExportMsg("Finalizing MP4…");
+          const finalizedResponse = await fetch("/api/exports/local", {
+            method: "POST",
+            headers: {
+              "Content-Type": "video/webm",
+              "X-Export-Source-Key": activeSourceKey,
+            },
+            body: webm,
+          });
+          if (!finalizedResponse.ok) {
+            const errorBody: unknown = await finalizedResponse.json().catch(() => null);
+            const responseError = errorBody && typeof errorBody === "object" &&
+              "error" in errorBody && typeof errorBody.error === "string"
+              ? errorBody.error
+              : "Could not finalize the local MP4.";
+            throw new Error(responseError);
+          }
+          const mp4 = await finalizedResponse.blob();
+          if (!mp4.size) throw new Error("The local export produced an empty MP4.");
+
+          const downloadUrl = URL.createObjectURL(mp4);
+          localExportObjectUrlRef.current = downloadUrl;
+          setExportDownloadUrl(downloadUrl);
+          setExportProgress(100);
+          setExportMsg("Exported successfully.");
+          setIsExportingVideo(false);
+          const link = document.createElement("a");
+          link.href = downloadUrl;
+          link.download = "editron-captioned-video.mp4";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          toast({ title: "Exported successfully", description: "Your MP4 is ready." });
+          return;
+        }
+
         const responseError = enqueueBody && typeof enqueueBody === "object" &&
           "error" in enqueueBody && typeof enqueueBody.error === "string"
           ? enqueueBody.error
@@ -1186,6 +1299,13 @@ export function CaptionStudio({
           activeWordFontFamily: undefined,
           activeWordFontStyle: undefined,
           activeWordFontWeight: undefined,
+          layoutMode: undefined,
+          emphasisFontFamily: undefined,
+          emphasisFontStyle: undefined,
+          emphasisFontWeight: undefined,
+          emphasisScale: undefined,
+          emphasisLetterSpacing: undefined,
+          stackOverlap: undefined,
           ...preset,
           hyperStyleId: patch.hyperStyleId,
         };
@@ -1206,7 +1326,16 @@ export function CaptionStudio({
     stage === "transcribing" || stage === "timing";
   const canExport = segments.length > 0 && !isAudio && !!videoUrl && !!sourceKey &&
     duration > 0 && !isProcessing;
+  const activeVideoUrl = noiseReductionEnabled || !originalVideoUrl ? videoUrl : originalVideoUrl;
   const activeIdx = segments.findIndex((s) => currentTime >= s.start && currentTime < s.end);
+
+  const handleNoiseReductionChange = (enabled: boolean) => {
+    const video = videoRef.current;
+    videoSwapRestoreRef.current = video
+      ? { currentTime: video.currentTime, wasPlaying: !video.paused }
+      : null;
+    setNoiseReductionEnabled(enabled);
+  };
 
   const changeWordsPerCaption = (value: number) => {
     if (value === wordsPerCaption) return;
@@ -1412,7 +1541,7 @@ export function CaptionStudio({
                 >
                   <div ref={previewRef} className="bg-black fullscreen:flex fullscreen:items-center fullscreen:justify-center">
                   <CaptionPreview
-                    videoUrl={videoUrl}
+                    videoUrl={activeVideoUrl}
                     isAudio={isAudio}
                     segments={segments}
                     currentTime={currentTime}
@@ -1422,7 +1551,20 @@ export function CaptionStudio({
                     videoRef={videoRef}
                     aspectRatio={aspectRatio}
                     onTimeUpdate={(t) => setCurrentTime(t)}
-                    onLoadedMetadata={(d) => setDuration(d)}
+                    onLoadedMetadata={(d) => {
+                      setDuration(d);
+                      const restore = videoSwapRestoreRef.current;
+                      const video = videoRef.current;
+                      if (!restore || !video) return;
+                      videoSwapRestoreRef.current = null;
+                      video.currentTime = restore.currentTime;
+                      setCurrentTime(restore.currentTime);
+                      if (restore.wasPlaying) {
+                        void video.play().catch((error: unknown) => {
+                          console.error("[CaptionStudio] Could not resume playback after changing noise reduction:", error);
+                        });
+                      }
+                    }}
                     onVideoDimensions={(w, h) => {
                       if (w > 0 && h > 0) {
                         setAspectRatio(w / h);
@@ -1596,6 +1738,11 @@ export function CaptionStudio({
                   className="hidden"
                   aria-hidden="true"
                 />
+                <canvas
+                  ref={localExportCanvasRef}
+                  aria-hidden="true"
+                  style={{ position: "fixed", left: "-10000px", top: 0, pointerEvents: "none" }}
+                />
 
               {/* Export buttons */}
               <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -1627,7 +1774,20 @@ export function CaptionStudio({
                 )}
               </div>
               {/* Export progress bar */}
-              {(isExportingVideo || exportMsg) && (
+              {!isExportingVideo && exportDownloadUrl && !exportMsg?.startsWith("Export failed") ? (
+                <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <CheckCircle2 className="size-4 text-primary" />
+                  <span className="font-medium text-white">Exported successfully</span>
+                  <a
+                    className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground"
+                    href={exportDownloadUrl}
+                    download="editron-captioned-video.mp4"
+                  >
+                    <Download className="size-3.5" />
+                    Download MP4
+                  </a>
+                </div>
+              ) : (isExportingVideo || exportMsg) && (
                 <div className="mt-3 rounded-lg border border-border bg-background px-4 py-2">
                   <div role="status" aria-live="polite">
                     <div className="flex items-center gap-2 text-xs">
@@ -1654,27 +1814,14 @@ export function CaptionStudio({
                     )}
                   </div>
                   {exportDownloadUrl && !isExportingVideo && (
-                    <>
-                      {exportVideoUrl && (
-                        <video
-                          className="mt-3 w-full max-w-2xl rounded-lg border border-border bg-black"
-                          src={exportVideoUrl}
-                          controls
-                          playsInline
-                          preload="metadata"
-                        >
-                          Your browser cannot play this exported video.
-                        </video>
-                      )}
-                      <a
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary underline"
-                        href={exportDownloadUrl}
-                        download="editron-captioned-video.mp4"
-                      >
-                        <Download className="size-3.5" />
-                        Download MP4
-                      </a>
-                    </>
+                    <a
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary underline"
+                      href={exportDownloadUrl}
+                      download="editron-captioned-video.mp4"
+                    >
+                      <Download className="size-3.5" />
+                      Download MP4
+                    </a>
                   )}
                 </div>
               )}
@@ -1729,6 +1876,26 @@ export function CaptionStudio({
                         className="shrink-0 data-[state=checked]:bg-primary"
                       />
                     </div>
+                    {originalSourceKey && originalVideoUrl && (
+                      <div className="flex h-14 items-center gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-3">
+                        <span
+                          id="noise-reduction-label"
+                          className="text-xs font-medium text-zinc-300"
+                        >
+                          Noise reduction
+                        </span>
+                        <span className="text-[10px] text-zinc-500">
+                          {noiseReductionEnabled ? "On" : "Off"}
+                        </span>
+                        <Switch
+                          checked={noiseReductionEnabled}
+                          onCheckedChange={handleNoiseReductionChange}
+                          aria-labelledby="noise-reduction-label"
+                          disabled={isExportingVideo || isProcessing}
+                          className="shrink-0 data-[state=checked]:bg-primary"
+                        />
+                      </div>
+                    )}
                   </div>
                   <ScrollArea className="editron-scroll h-[min(550px,60vh)] rounded-lg border border-zinc-800 bg-zinc-950">
                     <div className="flex flex-col gap-3 p-3">

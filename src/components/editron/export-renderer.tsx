@@ -62,10 +62,10 @@ async function loadVideo(url: string, muted: boolean): Promise<HTMLVideoElement>
   return video;
 }
 
-async function renderExport(
+export async function renderExport(
   canvas: HTMLCanvasElement,
   payload: BrowserExportPayload,
-): Promise<void> {
+): Promise<Blob> {
   const sourceVideo = await loadVideo(payload.sourceUrl, true);
   const duration = sourceVideo.duration;
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -78,6 +78,11 @@ async function renderExport(
     ...(payload.style.activeWordFontFamily
       ? [
           `${payload.style.activeWordFontStyle ?? "italic"} ${payload.style.activeWordFontWeight ?? 400} 16px ${getFontFamily(payload.style.activeWordFontFamily)}`,
+        ]
+      : []),
+    ...(payload.style.emphasisFontFamily
+      ? [
+          `${payload.style.emphasisFontStyle ?? "normal"} ${payload.style.emphasisFontWeight ?? 400} 16px ${getFontFamily(payload.style.emphasisFontFamily)}`,
         ]
       : []),
   ];
@@ -328,13 +333,16 @@ async function renderExport(
     const blob = await recordedBlob;
     if (blob.size === 0) throw new Error("The export browser produced an empty video.");
 
-    const response = await fetch(payload.resultUrl, {
-      method: "PUT",
-      headers: { "Content-Type": "video/webm" },
-      body: blob,
-    });
-    if (!response.ok) throw new Error("Could not transfer the rendered video to the export worker.");
+    if (payload.resultUrl) {
+      const response = await fetch(payload.resultUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "video/webm" },
+        body: blob,
+      });
+      if (!response.ok) throw new Error("Could not transfer the rendered video to the export worker.");
+    }
     await window.reportEditronProgress?.(70);
+    return blob;
   } finally {
     cancelAnimationFrame(animationFrame);
     sourceVideo.pause();
@@ -356,7 +364,9 @@ export function ExportRenderer() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    window.startEditronExport = (payload) => renderExport(canvas, payload);
+    window.startEditronExport = async (payload) => {
+      await renderExport(canvas, payload);
+    };
     window.editronExportReady = true;
     return () => {
       window.startEditronExport = undefined;
